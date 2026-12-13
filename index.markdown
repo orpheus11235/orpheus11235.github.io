@@ -16,7 +16,9 @@ My research is focused in weak higher category theory (e.g. $$\infty$$-categorie
 
 [__CV__](assets/CV.pdf) (updated Jan. 2026)
 
-**Email:** ks2424@cornell.edu  
+**Email:** ks2424@cornell.edu
+
+<a href="cms2026/" style="display: inline-block; padding: 0.5em 1em; margin: 0.25em 0 0.5em 0; background: #2a7ae2; color: #fff; border-radius: 6px; font-weight: 600; text-decoration: none;">Slides from my CMS2026 Winter Meeting talk</a>
 
 
 # Research Papers:

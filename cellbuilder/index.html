@@ -87,7 +87,7 @@ ol.steps li { margin:2px 0; }
 
 <header>
   <h1>S² Cell Builder</h1>
-  <p class="lede">Build 3-simplices of the free Kan complex on S² = Δ²/∂Δ²: one 0-cell <span class="mono">*</span>, every edge degenerate, one 2-cell <span class="mono">σ</span>. Start from an unrealized 3-simplex and realize it by degeneracies, 3-horn fillers, and subdivision by 4-horns.</p>
+  <p class="lede">Build 3-simplices of the free Kan complex on S² = Δ²/∂Δ²: one 0-cell <span class="mono">*</span>, every edge degenerate, one 2-cell <span class="mono">σ</span>. Start from an unrealized 3-simplex and realize it by degeneracies, 3-horn fillers, and subdivision by 4-horns. Faces can be subdivided too, as missing faces of filled 3-horns.</p>
 </header>
 
 <div class="grid">
@@ -105,6 +105,15 @@ ol.steps li { margin:2px 0; }
       </div>
     </div>
     <div class="card" id="rootcard"></div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:6px">
+        <h2 style="margin:0">2-simplex builder</h2>
+        <button id="tnew">New triangle</button>
+      </div>
+      <p class="small" style="margin:0 0 8px">Build a 2-simplex T by hand. Set each piece to <span class="mono">*</span>, <span class="mono">σ</span> or a named N, or subdivide it as the missing face of a filled 3-horn Λ³ₖ. When every piece is set, T is a 2-simplex N that any face of a 3-cell can use. Every 2-simplex has its edges at <span class="mono">*</span>, so it is a map S² → S². The dots mark the points over one point of σ, filled for +1 and hollow for −1, and they add up to its degree.</p>
+      <canvas id="cv2" width="760" height="430" aria-label="The 2-simplex T and its subdivision" style="cursor:pointer"></canvas>
+      <div id="tri" style="margin-top:8px"></div>
+    </div>
   </div>
 
   <div class="stack">
@@ -116,6 +125,7 @@ ol.steps li { margin:2px 0; }
           <button id="undo">Undo</button>
           <button id="reset">Start over</button>
           <button id="eta">Load η</button>
+          <button id="etaclear" title="η with shading and loops off, so the two linked fibres stand out">Load η (clear view)</button>
         </div>
       </div>
       <div id="tree"></div>
@@ -126,8 +136,8 @@ ol.steps li { margin:2px 0; }
     </div>
     <div class="card">
       <h2>Library</h2>
-      <p class="small" style="margin:0 0 8px">Save any cell here, finished or not. The library is kept in this browser apart from the construction, so Start over, Load η, Undo and Load don't touch it. Later, insert a saved cell into an unrealized cell, or open it to keep working on it.</p>
-      <div class="row tight"><input type="text" id="libname" placeholder="Name (optional)" aria-label="Name for the saved cell" maxlength="80"><button id="libsave" class="primary">Save C</button></div>
+      <p class="small" style="margin:0 0 8px">Save any 3-cell (Save C…) or triangle from the 2-simplex builder (Save T…) here, finished or not. The library is kept in this browser apart from the construction, so Start over, Load η, Undo and Load don't touch it. Later, insert it into an unrealized cell or unset piece, or open it to keep working on it.</p>
+      <div class="row tight"><input type="text" id="libname" placeholder="Name (optional)" aria-label="Name for the saved cell" maxlength="80"><button id="libsave" class="primary">Save C</button><button id="libsave2">Save T</button></div>
       <div id="lib" style="margin-top:8px"></div>
       <div class="row tight" style="margin-top:8px">
         <button id="libexp">Export library</button><button id="libimpb">Import library</button>
@@ -168,7 +178,7 @@ let S, undoStack = [], sel = 0;
 
 function fresh() {
   const s = 1.45, W = [[1,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]].map(v => v.map(x => x * s));
-  return { V: W, T: {}, C: [{ id: 0, v: [0,1,2,3], parent: null, j: null, kind: "open" }], nF: 0, nN: 0, nH: 0, named: [] };
+  return { V: W, T: {}, C: [{ id: 0, v: [0,1,2,3], parent: null, j: null, kind: "open" }], nF: 0, nN: 0, nH: 0, named: [], D: freshD() };
 }
 const snap = () => JSON.stringify(S);
 function push() { undoStack.push(snap()); if (undoStack.length > 200) undoStack.shift(); }
@@ -243,6 +253,7 @@ function progress(c) {
   return Object.values(c.kids).map(id => progress(cell(id))).reduce((a, b) => [a[0] + b[0], a[1] + b[1]], [0, 0]);
 }
 function nameCompleted() {
+  if (S.D) tcomplete();
   for (const c of S.C) if (c.kind === "sub" && !c.name && realized(c)) {
     c.name = "H" + (++S.nH);
     S.named.push({ name: c.name, type: "H", cell: c.id, k: c.k, faces: [0,1,2,3].map(q => fval(c, q)) });
@@ -285,9 +296,118 @@ function formula(c) {
 }
 function act(fn, okMsg) {
   const before = snap();
-  try { fn(); nameCompleted(); undoStack.push(before); save(); say(okMsg || "", "ok"); }
+  try { fn(); nameCompleted(); undoStack.push(before); save(); say((typeof okMsg === "function" ? okMsg() : okMsg) || "", "ok"); }
   catch (e) { S = JSON.parse(before); if (e instanceof Bad) say(e.message, "bad"); else { say("Something went wrong: " + e.message, "bad"); console.error(e); } }
   render();
+}
+
+const PT_P = [0.22, 0.48, 0.30], PT_Q = [0.45, 0.20, 0.35];
+/* ---------------- 2-simplices as subdivided triangles ---------------- */
+// Each new 2-simplex N is the missing face d_k of the filler of a 3-horn. It is drawn as its triangle coned from the
+// centroid (inserted as vertex k), the piece opposite j (j ≠ k) being face d_j: the same picture as a 3D filler's
+// chambers, so fibres agree across shared faces. Coordinates here are barycentric in N's triangle.
+const E3 = [[1,0,0],[0,1,0],[0,0,1]];
+const defOf = v => S.named.find(n => n.type === "F" && n.N === v);
+let flatCache = {};
+function flatten(v, depth = 0) {
+  if (v === "*" || v === "σ") return [{ t: E3, v }];
+  if (flatCache[v]) return flatCache[v];
+  const d = defOf(v);
+  if (!d || depth > 40) return [{ t: E3, v: "?" }];
+  const Pv = E3.slice(); Pv.splice(d.k, 0, [1/3, 1/3, 1/3]);
+  const out = [];
+  for (let j = 0; j < 4; j++) if (j !== d.k) {
+    const tri = Pv.filter((_, q) => q !== j);
+    for (const pc of flatten(d.faces[j], depth + 1)) {
+      out.push({ t: pc.t.map(b => [0,1,2].map(r => b[0]*tri[0][r] + b[1]*tri[1][r] + b[2]*tri[2][r])), v: pc.v });
+      if (out.length > 20000) return flatCache[v] = [{ t: E3, v: "?" }];
+    }
+  }
+  return flatCache[v] = out;
+}
+// orientation of a piece inside its 2-simplex's triangle
+const bsign = t => Math.sign((t[1][1]-t[0][1])*(t[2][2]-t[0][2]) - (t[1][2]-t[0][2])*(t[2][1]-t[0][1]));
+// the points over p (barycentric in σ) of a 2-simplex v, in v's barycentric coordinates, with their signs
+const sigmaPts = (v, p) => flatten(v).filter(pc => pc.v === "σ").map(pc => ({ q: [0,1,2].map(r => p[0]*pc.t[0][r] + p[1]*pc.t[1][r] + p[2]*pc.t[2][r]), s: bsign(pc.t) }));
+// degree in π₂(S²) from the boundary of the filler: Σ_j (−1)^j deg d_j = 0
+function degWith(v, look, memo = {}, depth = 0) {
+  if (v === "*") return 0; if (v === "σ") return 1;
+  if (v in memo) return memo[v];
+  const d = look(v); if (!d || depth > 60) return NaN;
+  let s = 0; for (let j = 0; j < 4; j++) if (j !== d.k) s += (-1) ** (j + d.k + 1) * degWith(d.faces[j], look, memo, depth + 1);
+  return memo[v] = s;
+}
+const degree = v => degWith(v, defOf);
+// the N for the missing face of the 3-horn Λ³ₖ with faces vals (vals[k] = null): an existing one if that horn was filled already
+function hornN(k, vals) {
+  const same = S.named.find(n => n.type === "F" && n.k === k && [0,1,2,3].every(j => j === k || n.faces[j] === vals[j]));
+  if (same) return same.N;
+  const name = "F" + (++S.nF), N = "N" + (++S.nN);
+  S.named.push({ name, type: "F", cell: null, k, N, faces: vals.map((v, j) => j === k ? N : v) });
+  return N;
+}
+
+/* ---------------- the 2-simplex builder ---------------- */
+let sel2 = 0;
+function freshD() { return { V: [[-1.7, -1], [1.7, -1], [0, 1.62]], C: [{ id: 0, v: [0,1,2], parent: null, j: null, kind: "open" }] }; }
+const tcell = id => S.D.C[id];
+function tpath(c) { const p = []; while (c.parent !== null) { p.unshift(c.j); c = tcell(c.parent); } return ["T", ...p].join("."); }
+function needOpen2(c) { if (c.kind !== "open") throw new Bad(`${tpath(c)} is already set. Undo first to change it.`); }
+function tset(c, v) {
+  needOpen2(c);
+  if (v !== "*" && v !== "σ" && !defOf(v)) throw new Bad(`There is no 2-simplex ${v}.`);
+  Object.assign(c, { kind: "val", val: v });
+}
+function tsub(c, k) {
+  needOpen2(c);
+  const V = S.D.V, P2 = c.v.map(id => V[id]);
+  V.push([0, 1].map(r => (P2[0][r] + P2[1][r] + P2[2][r]) / 3));
+  const Pv = c.v.slice(); Pv.splice(k, 0, V.length - 1);
+  const kids = {};
+  for (let j = 0; j < 4; j++) if (j !== k) { const id = S.D.C.length; S.D.C.push({ id, v: Pv.filter((_, q) => q !== j), parent: c.id, j, kind: "open" }); kids[j] = id; }
+  Object.assign(c, { kind: "sub", k, kids });
+}
+const tval = c => c.kind === "val" ? c.val : c.kind === "sub" ? (c.N || null) : null;
+function tcomplete() {
+  for (let more = true; more; ) {
+    more = false;
+    for (const c of S.D.C) if (c.kind === "sub" && !c.N && Object.values(c.kids).every(id => tval(tcell(id)) !== null)) {
+      c.N = hornN(c.k, [0,1,2,3].map(j => j === c.k ? null : tval(tcell(c.kids[j])))); more = true;
+    }
+  }
+}
+function tprog(c) {
+  if (c.kind === "open") return [0, 1];
+  if (c.kind === "val") return [1, 1];
+  return Object.values(c.kids).map(id => tprog(tcell(id))).reduce((a, b) => [a[0] + b[0], a[1] + b[1]], [0, 0]);
+}
+function tformula(c) {
+  if (c.kind === "open") return "?";
+  if (c.kind === "val") return c.val;
+  const parts = []; for (let j = 0; j < 4; j++) parts.push(j === c.k ? "–" : tformula(tcell(c.kids[j])));
+  return `Λ³${sub(c.k)}(${parts.join(", ")})`;
+}
+function trecipe(c) {
+  if (c.kind === "open") return null;
+  if (c.kind === "val") return { kind: "val", v: c.val };
+  const kids = {}; for (const j in c.kids) kids[j] = trecipe(tcell(c.kids[j]));
+  return { kind: "sub", k: c.k, kids };
+}
+function tapply(c, r) {
+  if (!r) return;
+  if (r.kind === "val") tset(c, r.v);
+  else { tsub(c, r.k); for (const j in r.kids) tapply(tcell(c.kids[j]), r.kids[j]); }
+}
+function tleaves(c = tcell(0), out = []) {
+  if (c.kind === "sub") { for (const j in c.kids) tleaves(tcell(c.kids[j]), out); return out; }
+  out.push({ id: c.id, v: c.v, val: c.kind === "val" ? c.val : "open" }); return out;
+}
+const det2 = T => Math.sign((T[1][0]-T[0][0])*(T[2][1]-T[0][1]) - (T[1][1]-T[0][1])*(T[2][0]-T[0][0]));
+// signed count of the points over PT_P in T's leaves (the degree, when T is finished)
+function tcount() {
+  const V = S.D.V, s0 = det2(tcell(0).v.map(id => V[id]));
+  let n = 0; for (const l of tleaves()) if (l.val !== "open") for (const o of sigmaPts(l.val, PT_P)) n += o.s * det2(l.v.map(id => V[id])) * s0;
+  return n;
 }
 
 /* ---------------- fibres and the Hopf invariant ---------------- */
@@ -312,7 +432,7 @@ function inv4(M) {
 }
 const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
 const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
-function segment(L, p, X) {     // X: positions of the leaf's vertices
+function segment(L, p, X, sg = 1) {     // X: positions of the leaf's vertices; p: barycentric in the leaf's 2-simplex
   const m = L.m, dup = [0,1,2,3].filter(j => m.filter(q => q === m[j]).length === 2);
   let [a, b] = [dup[1], dup[0]].map(d => [0,1,2,3].filter(j => j !== d).reduce((acc, j) => add(acc, mul(X[j], p[m[j]])), [0,0,0]));
   // orient by the orientation of the piece against sigma (as horn_hopf.fibre_segment)
@@ -320,6 +440,7 @@ function segment(L, p, X) {     // X: positions of the leaf's vertices
   const C = [0,1,2].map(r => [0,1,2,3].map(j => +(m[j] === r)));
   const J = [1, 2].map(r => [0,1,2].map(col => C[r].reduce((s, cv, j) => s + cv * Minv[j][col], 0)));
   if (dot(add(b, mul(a, -1)), cross(J[0], J[1])) < 0) [a, b] = [b, a];
+  if (sg < 0) [a, b] = [b, a];
   return [a, b];
 }
 function solidAngle(p1, p2, q1, q2) {
@@ -328,19 +449,30 @@ function solidAngle(p1, p2, q1, q2) {
   const s = [0,1,2,3].reduce((acc, i) => acc + Math.asin(Math.max(-1, Math.min(1, dot(n[i], n[(i + 1) % 4])))), 0);
   return s * Math.sign(dot(cross(add(q2, mul(q1,-1)), add(p2, mul(p1,-1))), add(q1, mul(p1,-1))));
 }
-const PT_P = [0.22, 0.48, 0.30], PT_Q = [0.45, 0.20, 0.35];
+
 function hopf() {
   const root = cell(0);
   if (!realized(root)) return { state: "open" };
   const faces = [0,1,2,3].map(q => fval(root, q));
   const L = leaves();
-  if (L.some(l => l.col !== "σ" && l.col !== "*")) return { state: "comp", faces };
-  const fib = p => L.filter(l => l.col === "σ").map(l => segment(l, p, l.v.map(P)));
+  if (L.some(l => flatten(l.col).some(pc => pc.v === "?"))) return { state: "comp", faces };
+  const fib = p => L.flatMap(l => sigmaPts(l.col, p).map(o => segment(l, o.q, l.v.map(P), o.s)));
   const A = fib(PT_P), B = fib(PT_Q);
   if (!faces.every(f => f === "*")) return { state: "strands", faces, n: A.length };
-  const k = v => v.map(x => x.toFixed(7)).join(",");
-  const closed = segs => { const h = {}, t = {}; segs.forEach(([a, b]) => { t[k(a)] = (t[k(a)] || 0) + 1; h[k(b)] = (h[k(b)] || 0) + 1; });
-    return Object.keys(h).length === Object.keys(t).length && Object.keys(h).every(x => h[x] === 1 && t[x] === 1); };
+  // closed: every tail meets exactly one head (within 1e-6), found through a grid of cells of size 1e-4
+  const closed = segs => {
+    const g = {}, cellOf = x => x.map(c => Math.floor(c * 1e4));
+    segs.forEach(([, b], i) => { const kk = cellOf(b).join(","); (g[kk] = g[kk] || []).push(i); });
+    const used = new Set();
+    for (const [a] of segs) {
+      const c0 = cellOf(a); let hits = [];
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++)
+        for (const i of g[[c0[0] + dx, c0[1] + dy, c0[2] + dz].join(",")] || []) if (Math.hypot(...add(segs[i][1], mul(a, -1))) < 1e-6) hits.push(i);
+      if (hits.length !== 1 || used.has(hits[0])) return false;
+      used.add(hits[0]);
+    }
+    return true;
+  };
   if (!closed(A) || !closed(B)) return { state: "notclosed", faces };
   let s = 0; for (const a of A) for (const b of B) s += solidAngle(a[0], a[1], b[0], b[1]);
   return { state: "lk", faces, lk: s / (4 * Math.PI), n: A.length };
@@ -356,17 +488,17 @@ function pr(p) { const r = rot(p), f = 9 / (9 + r[1]); return { x: cv.width/2 + 
 function offsetOf(c, e) { if (c.parent === null) return [0,0,0]; const par = cell(c.parent);
   return add(offsetOf(par, e), mul(add(avg(c.v.map(P)), mul(avg(par.v.map(P)), -1)), 1.15 * e)); }
 function colOf(v) { return v === "σ" ? tok("--sigma") : v === "*" ? null : v === "open" ? tok("--open") : tok("--comp"); }
-function poly(q, fill, a, stroke, lw, dash) {
-  ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath();
-  if (fill) { ctx.globalAlpha = a; ctx.fillStyle = fill; ctx.fill(); ctx.globalAlpha = 1; }
-  if (stroke) { ctx.setLineDash(dash || []); ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); ctx.setLineDash([]); }
+function poly(q, fill, a, stroke, lw, dash, g = ctx) {
+  g.beginPath(); q.forEach((p, i) => i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)); g.closePath();
+  if (fill) { g.globalAlpha = a; g.fillStyle = fill; g.fill(); g.globalAlpha = 1; }
+  if (stroke) { g.setLineDash(dash || []); g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); g.setLineDash([]); }
 }
 // a loop on a face whose value is σ, running vertex 0 → 1 → 2 of the face (σ's orientation), with an arrowhead
-function orientLoop(T3) {
+function orientLoop(T3, proj = pr, ctx = cv.getContext("2d")) {
   const G = avg(T3), pts = [], n = 36, t0 = 0.35, span = 2 * Math.PI * 0.84;
   for (let s = 0; s <= n; s++) {
     const t = t0 + span * s / n, w = [0,1,2].map(j => (1 + 2 * Math.cos(t - 2 * Math.PI * j / 3)) / 3);
-    pts.push(pr(add(G, mul(T3.reduce((a, V, j) => add(a, mul(add(V, mul(G, -1)), w[j])), [0,0,0]), 0.34))));
+    pts.push(proj(add(G, mul(T3.reduce((a, V, j) => add(a, mul(add(V, mul(G, -1)), w[j])), [0,0,0]), 0.34))));
   }
   ctx.strokeStyle = tok("--ink"); ctx.globalAlpha = 0.75; ctx.lineWidth = 1.3; ctx.lineCap = "round"; ctx.lineJoin = "round";
   ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke();
@@ -402,17 +534,23 @@ function draw() {
         hi ? tok("--accent") : (col || tok("--muted")), hi ? 1.6 : 0.7, l.col === "*" || l.col === "open" ? [3, 4] : null) });
       // this piece's own face, coloured by its value, so the colour moves with the piece
       const fv = (S.T[l.v.filter((_, q) => q !== d).join(",")] || {}).val;
-      if (fv && fv !== "*") {
+      if (fv === "σ") {
         items.push({ z: z - 0.001, f: () => poly(q, colOf(fv), 0.2, null) });
-        if (fv === "σ" && loops) items.push({ z: z - 0.002, f: () => orientLoop(tri) });
+        if (loops) items.push({ z: z - 0.002, f: () => orientLoop(tri) });
+      } else if (fv && fv !== "*") {
+        // a new 2-simplex: drawn subdivided, its σ pieces coloured (loops are not carried into it)
+        const toX = b => add(add(mul(tri[0], b[0]), mul(tri[1], b[1])), mul(tri[2], b[2]));
+        const pcs = flatten(fv).map(pc => ({ q: pc.t.map(b => pr(toX(b))), v: pc.v }));
+        items.push({ z: z - 0.001, f: () => { poly(q, tok("--comp"), 0.07, tok("--comp"), 1.1);
+          for (const pc of pcs) poly(pc.q, pc.v === "σ" ? tok("--sigma") : pc.v === "?" ? tok("--comp") : null, 0.24, tok("--comp"), 0.45); } });
       }
     }
   }
   // fibres
   if (document.getElementById("fib").checked) {
-    for (const [p, c] of [[PT_P, tok("--fp")], [PT_Q, tok("--fq")]]) for (const l of L) if (l.col === "σ") {
-      const [a, b] = segment(l, p, l.X), A = pr(a), B = pr(b);
-      items.push({ z: (A.d + B.d) / 2 - 0.02, f: () => { ctx.strokeStyle = c; ctx.lineWidth = 2.6; ctx.lineCap = "round";
+    for (const [p, c] of [[PT_P, tok("--fp")], [PT_Q, tok("--fq")]]) for (const l of L) for (const o of sigmaPts(l.col, p)) {
+      const [a, b] = segment(l, o.q, l.X, o.s), A = pr(a), B = pr(b);
+      items.push({ z: (A.d + B.d) / 2 - 0.02, f: () => { ctx.strokeStyle = c; ctx.lineWidth = solid ? 2.6 : 3.6; ctx.lineCap = "round";
         ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke(); } });
     }
   }
@@ -435,6 +573,42 @@ function pickAt(x, y) {
   let best = null; for (const t of picks) if (inside(t.q, x, y) && (!best || t.z < best.z)) best = t;
   return best ? best.owner : null;
 }
+
+const cv2 = document.getElementById("cv2");
+let picks2 = [];
+function draw2() {
+  const g = cv2.getContext("2d"), V = S.D.V, loops = document.getElementById("loops").checked;
+  g.clearRect(0, 0, cv2.width, cv2.height);
+  const toC = p => ({ x: cv2.width / 2 + 128 * p[0], y: cv2.height / 2 + 32 - 128 * p[1] });
+  const s0 = det2(tcell(0).v.map(id => V[id]));
+  picks2 = [];
+  const L = tleaves();
+  for (const l of L) {
+    const P3 = l.v.map(id => V[id]), q = P3.map(toC), toP = b => ({ x: b[0]*q[0].x + b[1]*q[1].x + b[2]*q[2].x, y: b[0]*q[0].y + b[1]*q[1].y + b[2]*q[2].y });
+    picks2.push({ q, id: l.id });
+    if (l.val === "open") { poly(q, tok("--open"), 0.08, tok("--muted"), 1, [3, 4], g); continue; }
+    const newN = l.val !== "σ" && l.val !== "*";
+    for (const pc of flatten(l.val)) poly(pc.t.map(toP), pc.v === "σ" ? tok("--sigma") : pc.v === "?" ? tok("--comp") : null, 0.28, newN ? tok("--comp") : null, 0.6, null, g);
+    poly(q, newN ? tok("--comp") : null, 0.06, l.val === "*" ? tok("--muted") : newN ? tok("--comp") : tok("--sigma"), 1.2, l.val === "*" ? [3, 4] : null, g);
+    if (l.val === "σ" && loops) orientLoop(P3.map(p => [p[0], p[1], 0]), toC, g);
+    if (document.getElementById("fib").checked) for (const o of sigmaPts(l.val, PT_P)) {
+      const pt = toP(o.q), plus = o.s * det2(P3) * s0 > 0;
+      g.beginPath(); g.arc(pt.x, pt.y, 4.5, 0, 2 * Math.PI); g.lineWidth = 2; g.strokeStyle = tok("--fp");
+      if (plus) { g.fillStyle = tok("--fp"); g.fill(); } else { g.fillStyle = tok("--panel"); g.fill(); g.stroke(); }
+    }
+  }
+  const sc = tcell(sel2);
+  if (sc) poly(sc.v.map(id => toC(V[id])), null, 0, tok("--accent"), 2.2, null, g);
+  g.font = "500 13px " + tok("--mono").split(",")[0]; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = tok("--accent");
+  const root = tcell(0), cen = [0, 1].map(r => root.v.reduce((a, id) => a + V[id][r], 0) / 3);
+  root.v.forEach((id, i) => { const p = toC([0, 1].map(r => V[id][r] + 0.1 * (V[id][r] - cen[r]))); g.fillText(String(i), p.x, p.y); });
+}
+cv2.addEventListener("click", ev => {
+  const r = cv2.getBoundingClientRect(), x = (ev.clientX - r.left) * cv2.width / r.width, y = (ev.clientY - r.top) * cv2.height / r.height;
+  const inside = q => { let s = 0; for (let i = 0; i < 3; i++) { const a = q[i], b = q[(i+1)%3]; const c = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x); s += c > 0 ? 1 : c < 0 ? -1 : 0; } return Math.abs(s) === 3; };
+  const hit = picks2.find(t => inside(t.q));
+  if (hit) { sel2 = hit.id; say("", ""); render(); }
+});
 
 /* ---------------- panels ---------------- */
 function chip(v) {
@@ -464,6 +638,15 @@ function renderInsp() {
     h += `<tr><td>d${sub(i)}</td><td>${chip(v)}${by}</td><td style="text-align:right">${ctl}</td></tr>`;
   }
   h += `</table>`;
+  const editable = [0,1,2,3].filter(i => { const t = S.T[fkey(c, i)]; return !t || t.val === null || t.src === "user"; });
+  if (editable.length) {
+    if (!FF || FF.cell !== c.id || !editable.includes(FF.i)) FF = { cell: c.id, i: editable[0], k: 0, vals: {} };
+    h += `<div class="act"><div><div class="small">Subdivide a face: make it the missing face of a filled 3-horn</div><div class="row tight">
+      <select id="ffi" aria-label="Face to subdivide">${editable.map(i => `<option value="${i}" ${i === FF.i ? "selected" : ""}>d${sub(i)}</option>`).join("")}</select>
+      <span class="small">by</span><select id="ffk" aria-label="Horn">${[0,1,2,3].map(k => `<option value="${k}" ${k === FF.k ? "selected" : ""}>Λ³${sub(k)}</option>`).join("")}</select>
+      ${[0,1,2,3].filter(j => j !== FF.k).map(j => `<span class="small">d${sub(j)}</span><select data-ffj="${j}" aria-label="Piece d${j}">${twoCells().map(n => `<option ${n === (FF.vals[j] ?? "σ") ? "selected" : ""}>${n}</option>`).join("")}</select>`).join("")}
+      <button id="ffgo">Subdivide</button></div></div></div>`;
+  }
   if (open) {
     const ready = k => [0,1,2,3].every(j => j === k || fval(c, j) !== null) && fval(c, k) === null;
     const named = S.named.filter(n => true);
@@ -488,6 +671,16 @@ function renderInsp() {
     act(() => { const t = T(fkey(c, i)); if (v === null) { t.val = null; t.src = null; } else { if (t.val !== null && t.src !== "user") throw new Bad("That face is fixed by a realized cell."); t.val = v; t.src = "user"; } },
         v ? `Face d${sub(i)} of ${path(c)} is ${v}.` : "Face cleared.");
   });
+  const ffi = document.getElementById("ffi");
+  if (ffi) {
+    ffi.onchange = () => { FF.i = +ffi.value; };
+    document.getElementById("ffk").onchange = ev => { FF.k = +ev.target.value; render(); };
+    el.querySelectorAll("[data-ffj]").forEach(s => s.onchange = () => { FF.vals[s.dataset.ffj] = s.value; });
+    document.getElementById("ffgo").onclick = () => { let N, vals;
+      act(() => { vals = [0,1,2,3].map(j => j === FF.k ? null : (FF.vals[j] ?? "σ")); N = hornN(FF.k, vals);
+        const t = T(fkey(c, FF.i)); if (t.val !== null && t.src !== "user") throw new Bad("That face is fixed by a realized cell."); t.val = N; t.src = "user"; },
+        () => `Face d${sub(FF.i)} of ${path(c)} is ${N} = Λ³${sub(FF.k)}(${vals.map(v => v ?? "–").join(", ")}), of degree ${degree(N)}.`); };
+  }
   el.querySelectorAll("[data-deg]").forEach(b => b.onclick = () => { const d = b.dataset.deg;
     act(() => d === "*" ? assertDeg(c, 0, "*") : assertDeg(c, +d, "σ"), `${path(c)} = ${d === "*" ? "s(*)" : "s" + sub(d) + "σ"}.`); });
   el.querySelectorAll("[data-fill]").forEach(b => b.onclick = () => act(() => makeFill(c, +b.dataset.fill), `${path(c)} is a filler; its face d${sub(b.dataset.fill)} is a new 2-simplex.`));
@@ -497,7 +690,7 @@ function renderInsp() {
     act(() => apply(c, n.type === "F" ? { kind: "fill", k: n.k, name: n.name, N: n.N, faces: n.faces } : recipe(cell(n.cell))), `${path(c)} is a copy of ${n.name}.`); };
 }
 function sayEl() { return document.getElementById("msg"); }
-let lastMsg = ["", ""];
+let lastMsg = ["", ""], msgAt = "msg", FF = null;
 function say(t, cls) { lastMsg = [t, cls]; }
 function renderTree() {
   const dotc = c => c.kind === "open" ? "var(--line)" : realized(c) ? "var(--ok)" : "var(--accent)";
@@ -514,7 +707,7 @@ function renderNamed() {
   const el = document.getElementById("named");
   if (!S.named.length) { el.innerHTML = "None yet. Fillers become F1, F2, … and their new faces N1, N2, …; a subdivided cell becomes H1, H2, … once all its pieces are realized."; return; }
   el.innerHTML = S.named.map(n => `<div style="margin:3px 0"><span class="mono" style="color:var(--ink)">${n.name}</span>
-    ${n.type === "F" ? `filler of Λ³${sub(n.k)}, new face ${chip(n.N)}${n.from ? ` (from “${esc(n.from)}”)` : ""}` : `from Λ⁴${sub(n.k)}`} · faces ${n.faces.map(chip).join(" ")}</div>`).join("");
+    ${n.type === "F" ? `filler of Λ³${sub(n.k)}, new face ${chip(n.N)} of degree ${degree(n.N)}${n.from ? ` (from “${esc(n.from)}”)` : ""}` : `from Λ⁴${sub(n.k)}`} · faces ${n.faces.map(chip).join(" ")}</div>`).join("");
 }
 function renderRoot() {
   const r = cell(0), hz = hopf(), [a, b] = progress(r);
@@ -522,7 +715,7 @@ function renderRoot() {
   h += `<div class="formula" style="margin-top:8px">C = ${formula(r)}</div>`;
   let line;
   if (hz.state === "open") line = `${b - a} of ${b} pieces still unrealized.`;
-  else if (hz.state === "comp") line = "Realized. Some pieces use a new 2-simplex N, so the fibres aren't drawn through them and no linking number is computed.";
+  else if (hz.state === "comp") line = "Realized, but some piece uses a 2-simplex with no definition here (or too large to draw), so no linking number is computed.";
   else if (hz.state === "strands") line = "Realized, with boundary not all *: the fibres are strands ending on the boundary, not closed loops.";
   else if (hz.state === "notclosed") line = "Realized with boundary all *, but the fibres did not close up. Please report this construction.";
   else line = `Realized with boundary all *, so C is a class in π₃(S²). The fibres over the two marked points of σ are closed (${hz.n} segments each) and link <b>${Math.round(hz.lk)}</b> time${Math.abs(Math.round(hz.lk)) === 1 ? "" : "s"}: the Hopf invariant is ${Math.round(hz.lk) === 0 ? "0" : "±" + Math.abs(Math.round(hz.lk))} (the sign depends on the orientation conventions).`;
@@ -530,10 +723,44 @@ function renderRoot() {
   h += `<p class="small" style="margin:6px 0 0"><span style="color:var(--fp)">■</span> fibre over one point of σ &nbsp; <span style="color:var(--fq)">■</span> fibre over another</p>`;
   document.getElementById("rootcard").innerHTML = h;
 }
+function renderTri() {
+  const root = tcell(0), c = tcell(sel2), [a, b] = tprog(root);
+  let h = `<div class="formula">T = ${tformula(root)}</div>`;
+  const big = tleaves().some(l => l.val !== "open" && flatten(l.val).some(pc => pc.v === "?"));
+  h += `<p style="margin:6px 0 0">${root.N ? `Finished: T is <span class="mono">${root.N}</span>, of degree <b>${degree(root.N)}</b> (the dots add up to ${tcount()}).`
+    : a === b && root.kind === "val" ? `T is <span class="mono">${root.val}</span>, of degree ${degree(root.val)}.` : `${b - a} of ${b} pieces unset. The dots so far add up to ${tcount()}.`}</p>`;
+  if (big) h += `<p class="small" style="margin:4px 0 0">Some piece is too large to draw in full (over 20,000 triangles), so the dots are incomplete. The degree, computed from the horns, is still exact.</p>`;
+  const dotc = n => n.kind === "open" ? "var(--line)" : tval(n) !== null ? "var(--ok)" : "var(--accent)";
+  const li = n => {
+    let s = `<li><span class="node ${n.id === sel2 ? "sel" : ""}" data-tid="${n.id}"><span class="dot" style="background:${dotc(n)}"></span><span class="mono">${tpath(n)}</span><span class="small">${n.kind === "open" ? "?" : n.kind === "val" ? n.val : "Λ³" + sub(n.k) + (n.N ? " · " + n.N : "")}</span></span>`;
+    if (n.kind === "sub") { s += `<ul class="tree">`; for (let j = 0; j < 4; j++) s += j === n.k ? `<li class="small" style="padding-left:6px">${tpath(n)}.${j}: missing face</li>` : li(tcell(n.kids[j])); s += "</ul>"; }
+    return s + "</li>";
+  };
+  h += `<div class="grid" style="margin-top:8px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)"><div><ul class="tree top">${li(root)}</ul></div><div>`;
+  h += `<div class="row" style="justify-content:space-between"><span class="big mono">${tpath(c)}</span><span class="status ${c.kind === "open" ? "open" : tval(c) !== null ? "done" : ""}">${
+    c.kind === "open" ? "unset" : c.kind === "val" ? `= ${c.val}` : c.N ? `= ${c.N}, degree ${degree(c.N)}` : `Λ³${sub(c.k)} · ${tprog(c)[0]} of ${tprog(c)[1]} set`}</span></div>`;
+  if (c.kind === "open") {
+    const Ns = twoCells().slice(2);
+    h += `<div class="act"><div><div class="small">Set it to a 2-simplex</div><div class="row tight"><button data-tv="*">*</button><button data-tv="σ">σ</button>
+      <select id="tvn" aria-label="Named 2-simplex">${Ns.length ? Ns.map(n => `<option>${n}</option>`).join("") : "<option value=''>no N yet</option>"}</select><button id="tvnb" ${Ns.length ? "" : "disabled"}>Set</button></div></div>
+      <div><div class="small">Subdivide: make it the missing face of a filled 3-horn</div><div class="row tight">${[0,1,2,3].map(k => `<button data-tsub="${k}">Λ³${sub(k)}</button>`).join("")}</div></div></div>`;
+  } else h += `<div class="formula" style="margin-top:8px">${tpath(c)} = ${tformula(c)}</div>`;
+  h += `<div id="msg2" style="margin-top:6px;min-height:20px;font-size:13px"></div></div></div>`;
+  const el = document.getElementById("tri"); el.innerHTML = h;
+  const act2 = (fn, m) => { msgAt = "msg2"; act(fn, m); };
+  el.querySelectorAll("[data-tid]").forEach(n => n.onclick = () => { sel2 = +n.dataset.tid; say("", ""); render(); });
+  el.querySelectorAll("[data-tv]").forEach(b => b.onclick = () => act2(() => tset(c, b.dataset.tv), `${tpath(c)} = ${b.dataset.tv}.`));
+  const tb = document.getElementById("tvnb"); if (tb) tb.onclick = () => { const v = document.getElementById("tvn").value; act2(() => tset(c, v), `${tpath(c)} = ${v}.`); };
+  el.querySelectorAll("[data-tsub]").forEach(b => b.onclick = () => act2(() => tsub(c, +b.dataset.tsub), `${tpath(c)} is subdivided into three pieces.`));
+}
 function render() {
   if (!cell(sel)) sel = 0;
-  renderInsp(); renderTree(); renderNamed(); renderLib(); renderRoot(); draw();
-  const m = sayEl(); if (m) { m.textContent = lastMsg[0]; m.className = lastMsg[1]; }
+  flatCache = {};
+  if (!S.D) S.D = freshD();
+  if (!tcell(sel2)) sel2 = 0;
+  renderInsp(); renderTree(); renderNamed(); renderLib(); renderRoot(); renderTri(); draw(); draw2();
+  const m = document.getElementById(msgAt) || sayEl(); if (m) { m.textContent = lastMsg[0]; m.className = lastMsg[1]; }
+  msgAt = "msg";
 }
 
 /* ---------------- events ---------------- */
@@ -543,12 +770,20 @@ cv.addEventListener("pointermove", ev => { if (!drag) return; const dx = ev.clie
 cv.addEventListener("pointerup", ev => { if (drag && !drag.moved) { const r = cv.getBoundingClientRect();
     const id = pickAt((ev.clientX - r.left) * cv.width / r.width, (ev.clientY - r.top) * cv.height / r.height);
     if (id !== null) { sel = id; say("", ""); render(); } } drag = null; });
-["ex", "fib", "solid", "loops"].forEach(id => document.getElementById(id).addEventListener("input", draw));
+["ex", "fib", "solid", "loops"].forEach(id => document.getElementById(id).addEventListener("input", () => { draw(); draw2(); }));
+document.getElementById("tnew").onclick = () => { msgAt = "msg2"; act(() => { S.D = freshD(); sel2 = 0; }, "A new unset triangle T. Undo brings the old one back."); };
 document.getElementById("undo").onclick = () => { if (!undoStack.length) { say("Nothing to undo.", "bad"); return render(); } S = JSON.parse(undoStack.pop()); save(); say("Undone.", "ok"); render(); };
 document.getElementById("reset").onclick = () => { push(); S = fresh(); sel = 0; save(); say("A new unrealized 3-simplex. Undo brings the old one back.", "ok"); render(); };
 const D = (i) => ({ kind: "deg", i, t: "σ" });
 const ETA = { kind: "sub", k: 1, kids: { 0: D(1), 2: { kind: "sub", k: 4, kids: { 0: D(2), 1: D(1), 2: D(1), 3: { kind: "sub", k: 2, kids: { 0: D(0), 1: D(0), 3: D(2), 4: D(2) } } } },
   3: { kind: "sub", k: 2, kids: { 0: D(1), 1: D(2), 3: D(0), 4: D(1) } }, 4: D(2) } };
+document.getElementById("etaclear").onclick = () => {
+  document.getElementById("eta").onclick();
+  document.getElementById("solid").checked = false; document.getElementById("loops").checked = false; document.getElementById("fib").checked = true;
+  document.getElementById("ex").value = 0;
+  say("Loaded η in clear view: shading and loops are off and the pieces are together, so the two fibres stand out as closed loops. They link once. Drag the picture to turn it, or turn shading back on with the checkbox below the picture.", "ok");
+  render();
+};
 document.getElementById("eta").onclick = () => { push(); S = fresh(); sel = 0;
   try { apply(cell(0), ETA); nameCompleted(); say("Loaded η: the horns of horn_hopf.py. Undo returns to your own work.", "ok"); } catch (e) { say(e.message, "bad"); }
   save(); render(); };
@@ -580,21 +815,38 @@ function okRec(r, depth = 0) {
     && Object.keys(r.kids).every(j => /^[0-4]$/.test(j) && +j !== r.k && okRec(r.kids[j], depth + 1));
   return false;
 }
-const okEntry = e => e && typeof e.id === "string" && typeof e.name === "string" && okRec(e.recipe) && e.recipe
-  && e.fills && typeof e.fills === "object" && Object.values(e.fills).every(okFill) && okFaces(e.faces);
+function okRec2(r, depth = 0) {
+  if (r === null) return true;
+  if (!r || typeof r !== "object" || depth > 60) return false;
+  if (r.kind === "val") return okVal(r.v) && r.v !== null;
+  if (r.kind === "sub") return [0,1,2,3].includes(r.k) && r.kids && typeof r.kids === "object"
+    && Object.keys(r.kids).every(j => /^[0-3]$/.test(j) && +j !== r.k && okRec2(r.kids[j], depth + 1));
+  return false;
+}
+const okEntry = e => e && typeof e.id === "string" && typeof e.name === "string" && !!e.recipe
+  && e.fills && typeof e.fills === "object" && Object.values(e.fills).every(okFill)
+  && (e.dim === 2 ? okRec2(e.recipe) : okRec(e.recipe) && okFaces(e.faces));
 function walk(r, f) { if (!r) return; f(r); if (r.kind === "sub") for (const j in r.kids) walk(r.kids[j], f); }
-function recProg(r) {
+// n = 5 for 3-cells (4-horns), 4 for 2-simplices (3-horns)
+function recProg(r, n = 5) {
   if (!r || r.kind === "open") return [0, 1];
   if (r.kind !== "sub") return [1, 1];
-  let a = 0, b = 0; for (let j = 0; j < 5; j++) if (j !== r.k) { const [x, y] = recProg(r.kids[j] ?? null); a += x; b += y; }
+  let a = 0, b = 0; for (let j = 0; j < n; j++) if (j !== r.k) { const [x, y] = recProg(r.kids[j] ?? null, n); a += x; b += y; }
   return [a, b];
 }
-function recFormula(r) {
+function recFormula(r, n = 5) {
   if (!r || r.kind === "open") return "?";
   if (r.kind === "deg") return r.t === "*" ? "s(*)" : `s${sub(r.i)}${r.t}`;
   if (r.kind === "fill") return r.name;
-  const parts = []; for (let j = 0; j < 5; j++) parts.push(j === r.k ? "–" : recFormula(r.kids[j] ?? null));
-  return `Λ⁴${sub(r.k)}(${parts.join(", ")})`;
+  if (r.kind === "val") return r.v;
+  const parts = []; for (let j = 0; j < n; j++) parts.push(j === r.k ? "–" : recFormula(r.kids[j] ?? null, n));
+  return `Λ${n === 5 ? "⁴" : "³"}${sub(r.k)}(${parts.join(", ")})`;
+}
+function recDeg(r, fills) {
+  const look = v => Object.values(fills).find(f => f.N === v);
+  if (r.kind === "val") return degWith(r.v, look);
+  let s = 0; for (let j = 0; j < 4; j++) if (j !== r.k) s += (-1) ** (j + r.k + 1) * recDeg(r.kids[j], fills);
+  return s;
 }
 function libLoad() {
   try { const x = JSON.parse(localStorage.getItem(LIBKEY) || "[]"); LIB = Array.isArray(x) ? x.filter(okEntry) : []; } catch (e) { LIB = []; }
@@ -608,23 +860,33 @@ function makeEntry(c, name) {
   const rec = recipe(c) || (faces.some(v => v !== null) ? { kind: "open" } : null);
   if (!rec) throw new Bad(`${path(c)} is unrealized with no faces set: there's nothing to save yet.`);
   walk(rec, n => { if (n.kind === "fill") fills[n.name] = { name: n.name, k: n.k, N: n.N, faces: n.faces.slice() }; });
-  // pull in the fillers of any new face N used here but made elsewhere
+  const refs = new Set(faces); walk(rec, n => (n.uf || []).forEach(v => refs.add(v)));
+  withDeps(fills, refs);
+  return { id: newId(), name: name || `${path(c)}, ${new Date().toLocaleString()}`, saved: new Date().toISOString(), recipe: rec, fills, faces };
+}
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+// pull in the fillers of every new 2-simplex N used, directly or inside another N
+function withDeps(fills, refs) {
   for (let more = true; more; ) {
     more = false;
-    const have = new Set(Object.values(fills).map(f => f.N)), refs = new Set(faces);
-    walk(rec, n => (n.uf || []).forEach(v => refs.add(v)));
-    Object.values(fills).forEach(f => f.faces.forEach(v => refs.add(v)));
-    for (const v of refs) if (v && v[0] === "N" && !have.has(v)) {
-      const d = S.named.find(x => x.type === "F" && x.N === v);
+    const have = new Set(Object.values(fills).map(f => f.N)), all = new Set(refs);
+    Object.values(fills).forEach(f => f.faces.forEach(v => all.add(v)));
+    for (const v of all) if (v && v[0] === "N" && !have.has(v)) {
+      const d = defOf(v);
       if (!d) throw new Bad(`No filler makes ${v}, so this can't be saved.`);
       fills[d.name] = { name: d.name, k: d.k, N: d.N, faces: d.faces.slice() }; more = true;
     }
   }
-  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  return { id, name: name || `${path(c)}, ${new Date().toLocaleString()}`, saved: new Date().toISOString(), recipe: rec, fills, faces };
+}
+function makeEntry2(c, name) {
+  const rec = trecipe(c);
+  if (!rec) throw new Bad(`${tpath(c)} is unset: there's nothing to save yet.`);
+  const fills = {}, refs = new Set(); walk(rec, n => { if (n.kind === "val") refs.add(n.v); });
+  withDeps(fills, refs);
+  return { id: newId(), dim: 2, name: name || `${tpath(c)}, ${new Date().toLocaleString()}`, saved: new Date().toISOString(), recipe: rec, fills };
 }
 function insertEntry(c, e) {
-  needOpen(c);
+  if (e.dim === 2) needOpen2(c); else needOpen(c);
   S.imports = S.imports || {};
   const m = S.imports[e.id] || (S.imports[e.id] = { F: {}, N: {} });
   const fl = Object.values(e.fills);
@@ -640,45 +902,53 @@ function insertEntry(c, e) {
     const o = { ...r };
     if (o.uf) o.uf = o.uf.map(mv);
     if (o.kind === "fill") Object.assign(o, { name: m.F[o.name], N: m.N[o.N], faces: o.faces.map(mv) });
+    if (o.kind === "val") o.v = mv(o.v);
     if (o.kind === "sub") { o.kids = {}; for (const j in r.kids) o.kids[j] = mapRec(r.kids[j]); }
     return o;
   };
+  if (e.dim === 2) { tapply(c, mapRec(e.recipe)); return; }
   apply(c, mapRec(e.recipe));
   setUser(c, e.faces.map(mv));
 }
 function renderLib() {
-  const c = cell(sel), canIns = c.kind === "open";
+  const c = cell(sel), c2 = tcell(sel2);
   document.getElementById("libsave").textContent = `Save ${path(c)}`;
+  document.getElementById("libsave2").textContent = `Save ${tpath(c2)}`;
   const el = document.getElementById("lib");
   if (!LIB.length) { el.innerHTML = '<p class="small" style="margin:0">Nothing saved yet.</p>'; return; }
   el.innerHTML = LIB.map(e => {
-    const [a, b] = recProg(e.recipe), done = a === b;
+    const two = e.dim === 2, n = two ? 4 : 5, [a, b] = recProg(e.recipe, n), done = a === b;
+    const tgt = two ? tpath(c2) : path(c), canIns = two ? c2.kind === "open" : c.kind === "open";
     return `<div class="libent">
       <div class="row" style="justify-content:space-between"><span class="mono" style="font-weight:500">${esc(e.name)}</span><span class="small">${esc(new Date(e.saved).toLocaleDateString())}</span></div>
-      <div class="row tight"><span class="status ${done ? "done" : ""}">${done ? "finished" : `unfinished · ${a} of ${b} pieces realized`}</span><span class="small">faces ${e.faces.map(chip).join(" ")}</span></div>
-      <div class="formula">${esc(recFormula(e.recipe))}</div>
+      <div class="row tight"><span class="status ${done ? "done" : ""}">${done ? "finished" : `unfinished · ${a} of ${b} pieces realized`}</span><span class="small">${two ? `2-simplex${done ? `, degree ${recDeg(e.recipe, e.fills)}` : ""}` : `3-cell · faces ${e.faces.map(chip).join(" ")}`}</span></div>
+      <div class="formula">${esc(recFormula(e.recipe, n))}</div>
       <div class="row tight">
-        <button data-lins="${esc(e.id)}" ${canIns ? "" : "disabled"} title="${canIns ? "" : "Select an unrealized cell first"}">Insert into ${path(c)}</button>
+        <button data-lins="${esc(e.id)}" ${canIns ? "" : "disabled"} title="${canIns ? "" : two ? "Select an unset piece of T first" : "Select an unrealized cell first"}">Insert into ${tgt}</button>
         <button data-lopen="${esc(e.id)}">Open</button>
         <button data-ldel="${esc(e.id)}">Delete</button>
       </div></div>`;
   }).join("");
   const byId = id => LIB.find(e => e.id === id);
   el.querySelectorAll("[data-lins]").forEach(btn => btn.onclick = () => { const e = byId(btn.dataset.lins);
-    act(() => insertEntry(cell(sel), e), `${path(cell(sel))} is now “${e.name}”.`); });
+    if (e.dim === 2) { msgAt = "msg2"; act(() => insertEntry(tcell(sel2), e), `${tpath(tcell(sel2))} is now “${e.name}”.`); }
+    else act(() => insertEntry(cell(sel), e), `${path(cell(sel))} is now “${e.name}”.`); });
   el.querySelectorAll("[data-lopen]").forEach(btn => btn.onclick = () => { const e = byId(btn.dataset.lopen);
-    act(() => { S = fresh(); sel = 0; insertEntry(cell(0), e); }, `Opened “${e.name}” as C. Undo returns to what you had.`); });
+    if (e.dim === 2) { msgAt = "msg2"; act(() => { S.D = freshD(); sel2 = 0; insertEntry(tcell(0), e); }, `Opened “${e.name}” as T. Undo returns to what you had.`); }
+    else act(() => { S = fresh(); sel = 0; insertEntry(cell(0), e); }, `Opened “${e.name}” as C. Undo returns to what you had.`); });
   el.querySelectorAll("[data-ldel]").forEach(btn => btn.onclick = () => { const e = byId(btn.dataset.ldel);
     if (!confirm(`Delete “${e.name}” from the library? This can't be undone.`)) return;
     LIB = LIB.filter(x => x !== e); if (libStore()) say(`Deleted “${e.name}”.`, "ok"); render(); });
 }
-document.getElementById("libsave").onclick = () => {
+const libSaveWith = mk => () => {
   const nameEl = document.getElementById("libname");
-  try { const e = makeEntry(cell(sel), nameEl.value.trim()); LIB.unshift(e);
+  try { const e = mk(nameEl.value.trim()); LIB.unshift(e);
     if (libStore()) { say(`Saved “${e.name}” to the library.`, "ok"); nameEl.value = ""; } }
   catch (e) { if (e instanceof Bad) say(e.message, "bad"); else { say("Something went wrong: " + e.message, "bad"); console.error(e); } }
   render();
 };
+document.getElementById("libsave").onclick = libSaveWith(name => makeEntry(cell(sel), name));
+document.getElementById("libsave2").onclick = libSaveWith(name => makeEntry2(tcell(sel2), name));
 document.getElementById("libexp").onclick = () => {
   if (!LIB.length) { say("The library is empty.", "bad"); return render(); }
   const blob = new Blob([JSON.stringify({ format: "s2-cell-builder-library", version: 1, entries: LIB }, null, 1)], { type: "application/json" });

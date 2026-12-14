@@ -1,0 +1,75 @@
+# S² cell builder
+
+An interactive page, `index.html`, for building 3-simplices of the free Kan complex on S² by hand. You start from an unrealized 3-simplex and realize it with degeneracies, 3-horn fillers and subdivisions by filled 4-horns. When the result has boundary all `*`, the page computes its class in π₃(S²) as the linking number of two fibres. The point is to experience building η simplicially, horn by horn. Status: a tool, built at the owner's request (Claude Code session, 13 Dec 2026). The checks it passes are listed below, and nothing in it is a new mathematical claim.
+
+## Opening it
+
+`index.html` is one self-contained file: open it in a browser. Its only network use is Google Fonts, which falls back to system fonts. A published copy, private to the owner, is at https://claude.ai/artifact/FKS7ij7JDV8veANTEqWX7z. Update that copy by republishing this file; it isn't synced on its own.
+
+Work is saved in the browser (localStorage). The "Save or load a construction" box copies a construction out as JSON text, or pastes one back in.
+
+## The model
+
+S² = Δ²/∂Δ²: one 0-cell `*`, one nondegenerate 2-cell `σ`, and every 1-simplex degenerate. A 2-simplex is therefore always one of:
+
+- `*`, the fully degenerate 2-simplex;
+- `σ`;
+- a new 2-simplex N1, N2, … made by a 3-horn filler.
+
+Its edges are all `*`, so any four 2-simplices are the boundary of some 3-horn or 3-simplex. No compatibility conditions arise below dimension 3.
+
+A 3-simplex in the page is one of:
+
+| Kind | Faces (d₀, d₁, d₂, d₃) | How it is drawn |
+|---|---|---|
+| s₀σ, s₁σ, s₂σ | σ at positions i and i+1, `*` elsewhere | one red solid |
+| s(*) (the fully degenerate one, s³ of the 0-cell) | all `*` | dashed outline |
+| filler F of Λ³ₖ | three faces set by you, dₖ = a new N | three chambers: cone from the centroid G of dₖ; the chamber over face dⱼ is a degenerate simplex collapsing the edge from vertex k to G |
+| subdivided by Λ⁴ₖ | the faces of the missing face of a filled 4-horn | the tetrahedron coned from its centroid, inserted as vertex k of the 4-simplex; its four faces dⱼ, j ≠ k, are the pieces |
+
+The subdivision is the picture in `CMS Winter 2026 talk/manim/horn_hopf.py`: the horn Λ⁴ₖ, seen from its missing face, is that tetrahedron cut into four by coning from vertex k.
+
+## Operations
+
+Select a cell in the Cells list, or click a piece in the 3D view.
+
+- **Set a face** to `*`, `σ` or an existing N. You can clear a face you set, unless a realized cell has since fixed it.
+- **Assert a degeneracy:** s₀σ, s₁σ, s₂σ or s(*).
+- **Fill a 3-horn Λ³ₖ:** possible once the other three faces are set and dₖ is unset. The cell is named F1, F2, …, and its face dₖ becomes N1, N2, ….
+- **Subdivide by Λ⁴ₖ:** the cell gets four unrealized pieces, numbered by the face index j ≠ k of the 4-simplex, so piece C.j is face dⱼ. When all four are realized, the cell is named H1, H2, ….
+- **Copy a named simplex** (an F or H) into an unrealized cell. The copy replays the whole construction and reuses the same N for a filler's new face.
+- **Undo, Start over, Load η.**
+
+Shared faces are one record, so the 4-horn compatibility conditions dᵢyⱼ = dⱼ₋₁yᵢ hold because the faces are shared. Any choice that clashes with a face already set is refused with a message, and the state is left unchanged.
+
+## What it computes
+
+- **The formula** of each realized cell. For example, Load η gives `C = Λ⁴₁(s₁σ, –, Λ⁴₄(s₂σ, s₁σ, s₁σ, Λ⁴₂(s₀σ, s₀σ, –, s₂σ, s₂σ), –), Λ⁴₂(s₁σ, s₂σ, –, s₀σ, s₁σ), s₂σ)`.
+- **Fibres** over two fixed interior points of σ. Each σ-piece contributes one segment, from its face i to its face i+1. Segments are oriented by comparing the piece's orientation with σ's, as `fibre_segment` in horn_hopf.py does.
+- **The linking number.** If C is realized, its boundary is all `*`, and no piece uses a new N, the page checks that both fibres are closed and computes their linking number. The formula is the exact Gauss formula (solid angles, as `linking` in horn_hopf.py). The page reports it as the Hopf invariant ±n, because the sign depends on the orientation conventions.
+
+## Checked
+
+These were run in a browser on 13 Dec 2026.
+
+- Load η: the boundary is (*, *, *, *), each fibre has 13 segments, and the linking number is 1.0000 (computed as 0.99999999763). The intermediate cells come out as H2 = H3 = (σ, *, *, σ) and H4 = (σ, σ, σ, σ), matching horn_hopf.py's F3, F1 and F2.
+- A Λ³₃ filler with faces σ, σ, * makes the new face N1, with faces (σ, σ, *, N1).
+- A clash is refused: asserting s(*) on a piece whose face d₀ is already σ gives "C.2: face d₀ is already σ, but this needs *".
+- Copying H2 into a piece of a fresh subdivision rebuilds its subdivision, with faces (σ, *, *, σ).
+
+## Limits and next steps
+
+- **Dimensions.** Only S², only 3-cells, and edges are always degenerate (no 2-horns).
+- **Fibres.** They are not traced through a chamber or degeneracy whose colour is a new N, so no linking number is computed then. Drawing an N as its subdivided triangle would lift this.
+- **Picking.** In the 3D view, clicking selects the nearest leaf piece. A subdivided parent is selected from the list.
+- **Possible extensions:** Sⁿ for other n, 4-cells, and composites from several 2-cells, such as the a and b of the Eckmann–Hilton swap drawn in chat on 13 Dec.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `index.html` | The page: model, 3D view and panels, in plain JavaScript with no libraries |
+| `README.md` | This file |
+
+---
+*Built 13 Dec 2026 (Claude, Claude Code session) at the owner's request. Per the owner, not reviewed.*

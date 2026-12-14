@@ -44,7 +44,7 @@ button:hover:not(:disabled) { border-color:var(--accent); }
 button:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 button:disabled { opacity:.42; cursor:not-allowed; }
 button.primary { background:var(--accent); color:var(--panel); border-color:var(--accent); }
-select, textarea { font:inherit; font-size:13px; padding:4px 6px; border-radius:7px; border:1px solid var(--line); background:var(--panel); color:var(--ink); }
+select, textarea, input[type=text] { font:inherit; font-size:13px; padding:4px 6px; border-radius:7px; border:1px solid var(--line); background:var(--panel); color:var(--ink); }
 h2 { font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); margin:0 0 8px; }
 .mono { font-family:var(--mono); }
 .chip { display:inline-block; font-family:var(--mono); font-size:12.5px; padding:1px 7px; border-radius:6px; border:1px solid var(--line); white-space:nowrap; }
@@ -74,6 +74,9 @@ ul.tree li { margin:1px 0; }
 .big { font-size:15px; font-weight:500; }
 details summary { cursor:pointer; color:var(--muted); font-size:13px; }
 textarea { width:100%; min-height:90px; font-family:var(--mono); font-size:12px; }
+.libent { border-top:1px solid var(--line); padding:8px 0; display:flex; flex-direction:column; gap:5px; }
+.libent:first-child { border-top:none; }
+#libname { flex:1; min-width:120px; }
 ol.steps { margin:6px 0 0; padding-left:20px; font-size:13px; }
 ol.steps li { margin:2px 0; }
 .construction { margin:0 0 16px; padding:14px 12px; text-align:center; font-size:clamp(28px, 7vw, 56px); font-weight:600; letter-spacing:0.06em; line-height:1.1;
@@ -97,6 +100,7 @@ ol.steps li { margin:2px 0; }
       <div class="row" style="margin-top:6px">
         <label class="chk"><input type="checkbox" id="fib" checked> Fibres over two points of σ</label>
         <label class="chk"><input type="checkbox" id="solid" checked> Shade cells</label>
+        <label class="chk"><input type="checkbox" id="loops" checked> Orientation loops on σ</label>
         <span class="small">Drag to turn. Click a piece to select it.</span>
       </div>
     </div>
@@ -119,6 +123,17 @@ ol.steps li { margin:2px 0; }
     <div class="card">
       <h2>Named simplices</h2>
       <div id="named" class="small"></div>
+    </div>
+    <div class="card">
+      <h2>Library</h2>
+      <p class="small" style="margin:0 0 8px">Save any cell here, finished or not. The library is kept in this browser apart from the construction, so Start over, Load η, Undo and Load don't touch it. Later, insert a saved cell into an unrealized cell, or open it to keep working on it.</p>
+      <div class="row tight"><input type="text" id="libname" placeholder="Name (optional)" aria-label="Name for the saved cell" maxlength="80"><button id="libsave" class="primary">Save C</button></div>
+      <div id="lib" style="margin-top:8px"></div>
+      <div class="row tight" style="margin-top:8px">
+        <button id="libexp">Export library</button><button id="libimpb">Import library</button>
+        <input type="file" id="libfile" accept=".json,application/json" hidden>
+      </div>
+      <p class="small" style="margin:6px 0 0">Export saves the whole library as a file: keep it as a backup, or import it in another browser.</p>
     </div>
     <div class="card">
       <details>
@@ -202,7 +217,7 @@ function makeFill(c, k, reuse) {
   else {
     if (fval(c, k) !== null) throw new Bad(`Face d${sub(k)} is the face the filler makes, so it must be left unset (it is ${fval(c, k)}).`);
     name = "F" + (++S.nF); N = "N" + (++S.nN);
-    setFaces(c, [0,1,2,3].map(q => q === k ? N : null), c.id);
+    setFaces(c, [0,1,2,3].map(q => q === k ? N : fval(c, q)), c.id);
   }
   const G = newV(avg(faceIds(c, k).map(P)));
   Object.assign(c, { kind: "fill", k, name, N, G, ch: fillerChambers(c, k, G) });
@@ -233,18 +248,33 @@ function nameCompleted() {
     S.named.push({ name: c.name, type: "H", cell: c.id, k: c.k, faces: [0,1,2,3].map(q => fval(c, q)) });
   }
 }
+// faces of c that you set by hand (not fixed by a realized cell)
+function userFaces(c) {
+  const u = [0,1,2,3].map(q => { const t = S.T[fkey(c, q)]; return t && t.src === "user" ? t.val : null; });
+  return u.some(v => v !== null) ? u : null;
+}
+function setUser(c, vals) {
+  vals.forEach((v, i) => { if (v === null) return; const t = T(fkey(c, i));
+    if (t.val === null) { t.val = v; t.src = "user"; }
+    else if (t.val !== v) throw new Bad(`${path(c)}: face d${sub(i)} is already ${t.val}, but this needs ${v}.`); });
+}
+// a recipe records how a cell was built, including unrealized pieces and the faces you set on them
 function recipe(c) {
-  if (c.kind === "open") return null;
-  if (c.kind === "deg") return { kind: "deg", i: c.i, t: c.t };
-  if (c.kind === "fill") return { kind: "fill", k: c.k, name: c.name, N: c.N, faces: [0,1,2,3].map(q => fval(c, q)) };
-  const kids = {}; for (const j in c.kids) kids[j] = recipe(cell(c.kids[j]));
-  return { kind: "sub", k: c.k, kids };
+  const uf = userFaces(c);
+  let r;
+  if (c.kind === "open") return uf ? { kind: "open", uf } : null;
+  if (c.kind === "deg") r = { kind: "deg", i: c.i, t: c.t };
+  else if (c.kind === "fill") r = { kind: "fill", k: c.k, name: c.name, N: c.N, faces: [0,1,2,3].map(q => fval(c, q)) };
+  else { const kids = {}; for (const j in c.kids) kids[j] = recipe(cell(c.kids[j])); r = { kind: "sub", k: c.k, kids }; }
+  if (uf) r.uf = uf;
+  return r;
 }
 function apply(c, r) {
   if (!r) return;
   if (r.kind === "deg") assertDeg(c, r.i, r.t);
   else if (r.kind === "fill") makeFill(c, r.k, r);
-  else { subdivide(c, r.k); for (const j in r.kids) apply(cell(c.kids[j]), r.kids[j]); }
+  else if (r.kind === "sub") { subdivide(c, r.k); for (const j in r.kids) apply(cell(c.kids[j]), r.kids[j]); }
+  if (r.uf) setUser(c, r.uf);
 }
 function formula(c) {
   if (c.kind === "open") return "?";
@@ -318,11 +348,11 @@ function hopf() {
 
 /* ---------------- drawing ---------------- */
 const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
-let yaw = 0.62, pitch = 1.18, drag = null, picks = [];
+let yaw = 0.62, pitch = 1.18, drag = null, picks = [], zoom = 1;
 const tok = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 function rot(p) { const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   const x = cy*p[0] - sy*p[1], y = sy*p[0] + cy*p[1], z = p[2]; return [x, cp*y - sp*z, sp*y + cp*z]; }
-function pr(p) { const r = rot(p), f = 9 / (9 + r[1]); return { x: cv.width/2 + 112*f*r[0], y: cv.height/2 + 10 - 112*f*r[2], d: r[1] }; }
+function pr(p) { const r = rot(p), f = 9 / (9 + r[1]); return { x: cv.width/2 + 112*zoom*f*r[0], y: cv.height/2 + 10 - 112*zoom*f*r[2], d: r[1] }; }
 function offsetOf(c, e) { if (c.parent === null) return [0,0,0]; const par = cell(c.parent);
   return add(offsetOf(par, e), mul(add(avg(c.v.map(P)), mul(avg(par.v.map(P)), -1)), 1.15 * e)); }
 function colOf(v) { return v === "σ" ? tok("--sigma") : v === "*" ? null : v === "open" ? tok("--open") : tok("--comp"); }
@@ -331,31 +361,51 @@ function poly(q, fill, a, stroke, lw, dash) {
   if (fill) { ctx.globalAlpha = a; ctx.fillStyle = fill; ctx.fill(); ctx.globalAlpha = 1; }
   if (stroke) { ctx.setLineDash(dash || []); ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); ctx.setLineDash([]); }
 }
+// a loop on a face whose value is σ, running vertex 0 → 1 → 2 of the face (σ's orientation), with an arrowhead
+function orientLoop(T3) {
+  const G = avg(T3), pts = [], n = 36, t0 = 0.35, span = 2 * Math.PI * 0.84;
+  for (let s = 0; s <= n; s++) {
+    const t = t0 + span * s / n, w = [0,1,2].map(j => (1 + 2 * Math.cos(t - 2 * Math.PI * j / 3)) / 3);
+    pts.push(pr(add(G, mul(T3.reduce((a, V, j) => add(a, mul(add(V, mul(G, -1)), w[j])), [0,0,0]), 0.34))));
+  }
+  ctx.strokeStyle = tok("--ink"); ctx.globalAlpha = 0.75; ctx.lineWidth = 1.3; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke();
+  const a = pts[n - 2], b = pts[n], len = Math.hypot(b.x - a.x, b.y - a.y);
+  if (len > 0.5) {
+    const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len, h = 6;
+    ctx.beginPath(); ctx.moveTo(b.x - h * ux + h * 0.6 * uy, b.y - h * uy - h * 0.6 * ux); ctx.lineTo(b.x, b.y);
+    ctx.lineTo(b.x - h * ux - h * 0.6 * uy, b.y - h * uy + h * 0.6 * ux); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
 function draw() {
-  const e = +document.getElementById("ex").value / 100, solid = document.getElementById("solid").checked;
+  const e = +document.getElementById("ex").value / 100, solid = document.getElementById("solid").checked, loops = document.getElementById("loops").checked;
   ctx.clearRect(0, 0, cv.width, cv.height);
   const items = []; picks = [];
   const L = leaves(), selC = cell(sel);
   const inSel = id => { let c = cell(id); while (c) { if (c.id === sel) return true; c = c.parent === null ? null : cell(c.parent); } return false; };
   for (const l of L) {
     const own = cell(l.owner), off = offsetOf(own, e);
-    let X = l.v.map(id => add(P(id), off));
-    if (own.kind === "fill") { const cc = avg(own.v.map(P)), lc = avg(l.v.map(P)); X = X.map(x => add(x, mul(add(lc, mul(cc, -1)), 0.7 * e))); }
+    l.X = l.v.map(id => add(P(id), off));
+    if (own.kind === "fill") { const cc = avg(own.v.map(P)), lc = avg(l.v.map(P)); l.X = l.X.map(x => add(x, mul(add(lc, mul(cc, -1)), 0.7 * e))); }
+  }
+  // zoom out just enough that pulled-apart pieces stay in view (by distance from the centre, so turning doesn't change it)
+  const R0 = Math.max(...cell(0).v.map(id => Math.hypot(...P(id))));
+  zoom = Math.min(1, R0 / Math.max(...L.flatMap(l => l.X.map(x => Math.hypot(...x)))));
+  for (const l of L) {
+    const own = cell(l.owner), X = l.X;
     const hi = inSel(l.owner), col = colOf(l.col);
     for (let d = 0; d < 4; d++) {
       const tri = X.filter((_, q) => q !== d), q = tri.map(pr), z = q.reduce((s, p) => s + p.d, 0) / 3;
       picks.push({ q, z, owner: l.owner });
       items.push({ z, f: () => poly(q, solid ? col : null, l.col === "open" ? 0.07 : 0.15,
         hi ? tok("--accent") : (col || tok("--muted")), hi ? 1.6 : 0.7, l.col === "*" || l.col === "open" ? [3, 4] : null) });
-    }
-    l.X = X;
-  }
-  // the selected cell's faces, coloured by their value
-  if (selC) {
-    const off = offsetOf(selC, e);
-    for (let i = 0; i < 4; i++) {
-      const v = fval(selC, i), q = faceIds(selC, i).map(id => pr(add(P(id), off))), z = q.reduce((s, p) => s + p.d, 0) / 3;
-      if (v && v !== "*") items.push({ z: z - 0.001, f: () => poly(q, colOf(v), 0.18, null) });
+      // this piece's own face, coloured by its value, so the colour moves with the piece
+      const fv = (S.T[l.v.filter((_, q) => q !== d).join(",")] || {}).val;
+      if (fv && fv !== "*") {
+        items.push({ z: z - 0.001, f: () => poly(q, colOf(fv), 0.2, null) });
+        if (fv === "σ" && loops) items.push({ z: z - 0.002, f: () => orientLoop(tri) });
+      }
     }
   }
   // fibres
@@ -444,7 +494,7 @@ function renderInsp() {
   el.querySelectorAll("[data-sub]").forEach(b => b.onclick = () => act(() => { subdivide(c, +b.dataset.sub); }, `${path(c)} is subdivided into four pieces; realize them to fill the horn.`));
   const cb = document.getElementById("cpyb");
   if (cb) cb.onclick = () => { const n = S.named.find(x => x.name === document.getElementById("cpy").value);
-    act(() => apply(c, recipe(cell(n.cell))), `${path(c)} is a copy of ${n.name}.`); };
+    act(() => apply(c, n.type === "F" ? { kind: "fill", k: n.k, name: n.name, N: n.N, faces: n.faces } : recipe(cell(n.cell))), `${path(c)} is a copy of ${n.name}.`); };
 }
 function sayEl() { return document.getElementById("msg"); }
 let lastMsg = ["", ""];
@@ -464,7 +514,7 @@ function renderNamed() {
   const el = document.getElementById("named");
   if (!S.named.length) { el.innerHTML = "None yet. Fillers become F1, F2, … and their new faces N1, N2, …; a subdivided cell becomes H1, H2, … once all its pieces are realized."; return; }
   el.innerHTML = S.named.map(n => `<div style="margin:3px 0"><span class="mono" style="color:var(--ink)">${n.name}</span>
-    ${n.type === "F" ? `filler of Λ³${sub(n.k)}, new face ${chip(n.N)}` : `from Λ⁴${sub(n.k)}`} · faces ${n.faces.map(chip).join(" ")}</div>`).join("");
+    ${n.type === "F" ? `filler of Λ³${sub(n.k)}, new face ${chip(n.N)}${n.from ? ` (from “${esc(n.from)}”)` : ""}` : `from Λ⁴${sub(n.k)}`} · faces ${n.faces.map(chip).join(" ")}</div>`).join("");
 }
 function renderRoot() {
   const r = cell(0), hz = hopf(), [a, b] = progress(r);
@@ -482,7 +532,7 @@ function renderRoot() {
 }
 function render() {
   if (!cell(sel)) sel = 0;
-  renderInsp(); renderTree(); renderNamed(); renderRoot(); draw();
+  renderInsp(); renderTree(); renderNamed(); renderLib(); renderRoot(); draw();
   const m = sayEl(); if (m) { m.textContent = lastMsg[0]; m.className = lastMsg[1]; }
 }
 
@@ -493,7 +543,7 @@ cv.addEventListener("pointermove", ev => { if (!drag) return; const dx = ev.clie
 cv.addEventListener("pointerup", ev => { if (drag && !drag.moved) { const r = cv.getBoundingClientRect();
     const id = pickAt((ev.clientX - r.left) * cv.width / r.width, (ev.clientY - r.top) * cv.height / r.height);
     if (id !== null) { sel = id; say("", ""); render(); } } drag = null; });
-["ex", "fib", "solid"].forEach(id => document.getElementById(id).addEventListener("input", draw));
+["ex", "fib", "solid", "loops"].forEach(id => document.getElementById(id).addEventListener("input", draw));
 document.getElementById("undo").onclick = () => { if (!undoStack.length) { say("Nothing to undo.", "bad"); return render(); } S = JSON.parse(undoStack.pop()); save(); say("Undone.", "ok"); render(); };
 document.getElementById("reset").onclick = () => { push(); S = fresh(); sel = 0; save(); say("A new unrealized 3-simplex. Undo brings the old one back.", "ok"); render(); };
 const D = (i) => ({ kind: "deg", i, t: "σ" });
@@ -508,7 +558,150 @@ document.getElementById("copy").onclick = () => { const t = document.getElementB
 document.getElementById("imp").onclick = () => { try { const x = JSON.parse(document.getElementById("io").value); if (!x.C || !x.V) throw 0; push(); S = x; sel = 0; save(); say("Loaded.", "ok"); }
   catch (e) { say("That text isn't a saved construction.", "bad"); } render(); };
 
+/* ---------------- library ---------------- */
+// Entries: { id, name, saved, recipe, fills, faces }. fills holds every filler the recipe needs,
+// including fillers outside the saved cell whose new face N it uses. Names inside an entry (F1, N1, ...)
+// are its own; inserting maps them to fresh names, once per entry, so inserting an entry twice
+// reuses the same fillers.
+const LIBKEY = "s2-cell-builder-library-v1";
+let LIB = [];
+const esc = t => String(t).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+const okVal = v => v === null || v === "*" || v === "σ" || /^N\d+$/.test(v);
+const okFaces = f => Array.isArray(f) && f.length === 4 && f.every(okVal);
+const okFill = f => f && /^F\d+$/.test(f.name) && /^N\d+$/.test(f.N) && [0,1,2,3].includes(f.k) && okFaces(f.faces);
+function okRec(r, depth = 0) {
+  if (r === null) return true;
+  if (!r || typeof r !== "object" || depth > 60) return false;
+  if (r.uf !== undefined && !okFaces(r.uf)) return false;
+  if (r.kind === "open") return true;
+  if (r.kind === "deg") return (r.t === "*" && (r.i === null || r.i === 0)) || (r.t === "σ" && [0,1,2].includes(r.i));
+  if (r.kind === "fill") return okFill(r);
+  if (r.kind === "sub") return [0,1,2,3,4].includes(r.k) && r.kids && typeof r.kids === "object"
+    && Object.keys(r.kids).every(j => /^[0-4]$/.test(j) && +j !== r.k && okRec(r.kids[j], depth + 1));
+  return false;
+}
+const okEntry = e => e && typeof e.id === "string" && typeof e.name === "string" && okRec(e.recipe) && e.recipe
+  && e.fills && typeof e.fills === "object" && Object.values(e.fills).every(okFill) && okFaces(e.faces);
+function walk(r, f) { if (!r) return; f(r); if (r.kind === "sub") for (const j in r.kids) walk(r.kids[j], f); }
+function recProg(r) {
+  if (!r || r.kind === "open") return [0, 1];
+  if (r.kind !== "sub") return [1, 1];
+  let a = 0, b = 0; for (let j = 0; j < 5; j++) if (j !== r.k) { const [x, y] = recProg(r.kids[j] ?? null); a += x; b += y; }
+  return [a, b];
+}
+function recFormula(r) {
+  if (!r || r.kind === "open") return "?";
+  if (r.kind === "deg") return r.t === "*" ? "s(*)" : `s${sub(r.i)}${r.t}`;
+  if (r.kind === "fill") return r.name;
+  const parts = []; for (let j = 0; j < 5; j++) parts.push(j === r.k ? "–" : recFormula(r.kids[j] ?? null));
+  return `Λ⁴${sub(r.k)}(${parts.join(", ")})`;
+}
+function libLoad() {
+  try { const x = JSON.parse(localStorage.getItem(LIBKEY) || "[]"); LIB = Array.isArray(x) ? x.filter(okEntry) : []; } catch (e) { LIB = []; }
+}
+function libStore() {
+  try { localStorage.setItem(LIBKEY, JSON.stringify(LIB)); return true; }
+  catch (e) { say("This browser wouldn't store the library. Use Export library to keep a copy.", "bad"); return false; }
+}
+function makeEntry(c, name) {
+  const faces = [0,1,2,3].map(q => fval(c, q)), fills = {};
+  const rec = recipe(c) || (faces.some(v => v !== null) ? { kind: "open" } : null);
+  if (!rec) throw new Bad(`${path(c)} is unrealized with no faces set: there's nothing to save yet.`);
+  walk(rec, n => { if (n.kind === "fill") fills[n.name] = { name: n.name, k: n.k, N: n.N, faces: n.faces.slice() }; });
+  // pull in the fillers of any new face N used here but made elsewhere
+  for (let more = true; more; ) {
+    more = false;
+    const have = new Set(Object.values(fills).map(f => f.N)), refs = new Set(faces);
+    walk(rec, n => (n.uf || []).forEach(v => refs.add(v)));
+    Object.values(fills).forEach(f => f.faces.forEach(v => refs.add(v)));
+    for (const v of refs) if (v && v[0] === "N" && !have.has(v)) {
+      const d = S.named.find(x => x.type === "F" && x.N === v);
+      if (!d) throw new Bad(`No filler makes ${v}, so this can't be saved.`);
+      fills[d.name] = { name: d.name, k: d.k, N: d.N, faces: d.faces.slice() }; more = true;
+    }
+  }
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  return { id, name: name || `${path(c)}, ${new Date().toLocaleString()}`, saved: new Date().toISOString(), recipe: rec, fills, faces };
+}
+function insertEntry(c, e) {
+  needOpen(c);
+  S.imports = S.imports || {};
+  const m = S.imports[e.id] || (S.imports[e.id] = { F: {}, N: {} });
+  const fl = Object.values(e.fills);
+  for (const f of fl) if (!m.F[f.name] || !S.named.some(n => n.name === m.F[f.name])) {
+    m.F[f.name] = "F" + (++S.nF); m.N[f.N] = "N" + (++S.nN); m.fresh = (m.fresh || []).concat(f.name);
+  }
+  const mv = v => (v && v[0] === "N") ? (m.N[v] || (() => { throw new Bad(`The saved entry uses ${v} but has no filler for it.`); })()) : v;
+  for (const name of m.fresh || []) { const f = e.fills[name];
+    S.named.push({ name: m.F[name], type: "F", cell: null, k: f.k, N: m.N[f.N], faces: f.faces.map(mv), from: e.name }); }
+  delete m.fresh;
+  const mapRec = r => {
+    if (!r) return r;
+    const o = { ...r };
+    if (o.uf) o.uf = o.uf.map(mv);
+    if (o.kind === "fill") Object.assign(o, { name: m.F[o.name], N: m.N[o.N], faces: o.faces.map(mv) });
+    if (o.kind === "sub") { o.kids = {}; for (const j in r.kids) o.kids[j] = mapRec(r.kids[j]); }
+    return o;
+  };
+  apply(c, mapRec(e.recipe));
+  setUser(c, e.faces.map(mv));
+}
+function renderLib() {
+  const c = cell(sel), canIns = c.kind === "open";
+  document.getElementById("libsave").textContent = `Save ${path(c)}`;
+  const el = document.getElementById("lib");
+  if (!LIB.length) { el.innerHTML = '<p class="small" style="margin:0">Nothing saved yet.</p>'; return; }
+  el.innerHTML = LIB.map(e => {
+    const [a, b] = recProg(e.recipe), done = a === b;
+    return `<div class="libent">
+      <div class="row" style="justify-content:space-between"><span class="mono" style="font-weight:500">${esc(e.name)}</span><span class="small">${esc(new Date(e.saved).toLocaleDateString())}</span></div>
+      <div class="row tight"><span class="status ${done ? "done" : ""}">${done ? "finished" : `unfinished · ${a} of ${b} pieces realized`}</span><span class="small">faces ${e.faces.map(chip).join(" ")}</span></div>
+      <div class="formula">${esc(recFormula(e.recipe))}</div>
+      <div class="row tight">
+        <button data-lins="${esc(e.id)}" ${canIns ? "" : "disabled"} title="${canIns ? "" : "Select an unrealized cell first"}">Insert into ${path(c)}</button>
+        <button data-lopen="${esc(e.id)}">Open</button>
+        <button data-ldel="${esc(e.id)}">Delete</button>
+      </div></div>`;
+  }).join("");
+  const byId = id => LIB.find(e => e.id === id);
+  el.querySelectorAll("[data-lins]").forEach(btn => btn.onclick = () => { const e = byId(btn.dataset.lins);
+    act(() => insertEntry(cell(sel), e), `${path(cell(sel))} is now “${e.name}”.`); });
+  el.querySelectorAll("[data-lopen]").forEach(btn => btn.onclick = () => { const e = byId(btn.dataset.lopen);
+    act(() => { S = fresh(); sel = 0; insertEntry(cell(0), e); }, `Opened “${e.name}” as C. Undo returns to what you had.`); });
+  el.querySelectorAll("[data-ldel]").forEach(btn => btn.onclick = () => { const e = byId(btn.dataset.ldel);
+    if (!confirm(`Delete “${e.name}” from the library? This can't be undone.`)) return;
+    LIB = LIB.filter(x => x !== e); if (libStore()) say(`Deleted “${e.name}”.`, "ok"); render(); });
+}
+document.getElementById("libsave").onclick = () => {
+  const nameEl = document.getElementById("libname");
+  try { const e = makeEntry(cell(sel), nameEl.value.trim()); LIB.unshift(e);
+    if (libStore()) { say(`Saved “${e.name}” to the library.`, "ok"); nameEl.value = ""; } }
+  catch (e) { if (e instanceof Bad) say(e.message, "bad"); else { say("Something went wrong: " + e.message, "bad"); console.error(e); } }
+  render();
+};
+document.getElementById("libexp").onclick = () => {
+  if (!LIB.length) { say("The library is empty.", "bad"); return render(); }
+  const blob = new Blob([JSON.stringify({ format: "s2-cell-builder-library", version: 1, entries: LIB }, null, 1)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "s2-cell-library.json";
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+document.getElementById("libimpb").onclick = () => document.getElementById("libfile").click();
+document.getElementById("libfile").onchange = async ev => {
+  const f = ev.target.files[0]; ev.target.value = ""; if (!f) return;
+  try {
+    const x = JSON.parse(await f.text()), list = Array.isArray(x) ? x : x && x.entries;
+    if (!Array.isArray(list)) throw 0;
+    const good = list.filter(okEntry), have = new Set(LIB.map(e => e.id)), fresh_ = good.filter(e => !have.has(e.id));
+    LIB = fresh_.concat(LIB);
+    if (libStore()) say(`Imported ${fresh_.length} entr${fresh_.length === 1 ? "y" : "ies"}` +
+      (good.length - fresh_.length ? `; ${good.length - fresh_.length} already here` : "") +
+      (list.length - good.length ? `; ${list.length - good.length} unreadable, skipped` : "") + ".", "ok");
+  } catch (e) { say("That file isn't a saved library.", "bad"); }
+  render();
+};
+
 try { const s = localStorage.getItem(KEY); S = s ? JSON.parse(s) : fresh(); } catch (e) { S = fresh(); }
 if (!S || !S.C) S = fresh();
+libLoad();
 render();
 </script>

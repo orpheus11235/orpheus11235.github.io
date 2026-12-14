@@ -6,7 +6,7 @@ An interactive page, `index.html`, for building 3-simplices of the free Kan comp
 
 `index.html` is one self-contained file: open it in a browser. Its only network use is Google Fonts, which falls back to system fonts. A published copy, private to the owner, is at https://claude.ai/artifact/FKS7ij7JDV8veANTEqWX7z. Update that copy by republishing this file; it isn't synced on its own.
 
-Work is saved in the browser (localStorage). The "Save or load a construction" box copies a construction out as JSON text, or pastes one back in.
+Work is saved in the browser (localStorage). So is the Library (see Operations). The "Save or load a construction" box copies a construction out as JSON text, or pastes one back in.
 
 ## The model
 
@@ -27,6 +27,8 @@ A 3-simplex in the page is one of:
 | filler F of Λ³ₖ | three faces set by you, dₖ = a new N | three chambers: cone from the centroid G of dₖ; the chamber over face dⱼ is a degenerate simplex collapsing the edge from vertex k to G |
 | subdivided by Λ⁴ₖ | the faces of the missing face of a filled 4-horn | the tetrahedron coned from its centroid, inserted as vertex k of the 4-simplex; its four faces dⱼ, j ≠ k, are the pieces |
 
+Faces are coloured by their value (σ red, a new N purple) on each piece, so the colours move with the pieces when the Together/Apart slider pulls them apart; the view zooms out just enough to keep them all in frame. Each face whose value is σ also carries a loop running from its vertex 0 to 1 to 2 (σ's orientation), with an arrowhead, to help locate it. Faces made by fillers (N) get no loop. The loops can be turned off with the "Orientation loops on σ" checkbox.
+
 The subdivision is the picture in `CMS Winter 2026 talk/manim/horn_hopf.py`: the horn Λ⁴ₖ, seen from its missing face, is that tetrahedron cut into four by coning from vertex k.
 
 ## Operations
@@ -39,6 +41,12 @@ Select a cell in the Cells list, or click a piece in the 3D view.
 - **Subdivide by Λ⁴ₖ:** the cell gets four unrealized pieces, numbered by the face index j ≠ k of the 4-simplex, so piece C.j is face dⱼ. When all four are realized, the cell is named H1, H2, ….
 - **Copy a named simplex** (an F or H) into an unrealized cell. The copy replays the whole construction and reuses the same N for a filler's new face.
 - **Undo, Start over, Load η.**
+- **Library.** Save the selected cell, finished or not, under a name. Unrealized pieces, faces you set by hand and the cell's boundary are kept. If the cell uses a new face N made by a filler outside it, that filler is saved too. The library is stored in the browser (localStorage key `s2-cell-builder-library-v1`) apart from the construction, so Undo, Start over and Load leave it alone. Each entry can be:
+  - **inserted** into an unrealized cell. The entry's fillers get fresh names (F, N) in the current construction, once per entry, so inserting the same entry twice reuses the same fillers;
+  - **opened**, which replaces the construction with the entry as C (Undo brings back the old one);
+  - **deleted**, after a confirmation.
+
+  **Export library** downloads the whole library as `s2-cell-library.json`, and **Import library** merges such a file in, skipping entries already present and any it can't read.
 
 Shared faces are one record, so the 4-horn compatibility conditions dᵢyⱼ = dⱼ₋₁yᵢ hold because the faces are shared. Any choice that clashes with a face already set is refused with a message, and the state is left unchanged.
 
